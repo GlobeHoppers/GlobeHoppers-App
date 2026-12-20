@@ -23,6 +23,8 @@ import './cinematic.css';
 const query = new URLSearchParams(window.location.search);
 const DEMO_MODE = query.get('demo') === '1';
 const CAPTURE_MODE = query.get('capture') === '1';
+// WP5.1 instrumentation is opt-in and unavailable during normal playback.
+const MOTION_BENCHMARK_MODE = CAPTURE_MODE && query.get('motionBenchmark') === '1';
 const EXHIBITION_MODE = query.get('exhibition') === '1' && !CAPTURE_MODE;
 const CHECKPOINT_KEY = 'cinematic-globehoppers-exhibition-checkpoint-v1';
 const MAP_STORAGE_KEY = 'cinematic-globehoppers-earth-preset-v2';
@@ -81,6 +83,7 @@ function CinematicApp(){
   if(!engineRef.current)engineRef.current=new PlaybackEngine();
   const elapsedRef=useRef(START_MS);
   const mapHeartbeat=useRef(0);
+  const motionTraceRef=useRef(null);
   const mapAttemptStarted=useRef(0);
   const recoverTimer=useRef(null);
   const recoverHandler=useRef(null);
@@ -221,7 +224,14 @@ function CinematicApp(){
     canvas.addEventListener('webglcontextlost',contextLost,false);
     mapHeartbeat.current=performance.now();
     mapAttemptStarted.current=performance.now();
-    map.on('render',()=>{mapHeartbeat.current=performance.now();});
+    map.on('render',()=>{
+      mapHeartbeat.current=performance.now();
+      const trace=MOTION_BENCHMARK_MODE?motionTraceRef.current:null;
+      if(trace&&trace.events.length<12000)trace.events.push({
+        wallMs:mapHeartbeat.current,playbackMs:elapsedRef.current,
+        tilesLoaded:map.areTilesLoaded(),buffering:gateRef.current.active
+      });
+    });
     const manual=()=>{
       if(engineRef.current.snapshot().playing){
         manuallyPaused.current=true;
@@ -598,6 +608,38 @@ function CinematicApp(){
         return playlist.sample(time);
       },
       sampleAtMs:ms=>playlist.sample(ms),
+      ...(MOTION_BENCHMARK_MODE?{
+        startMotionTrace(){
+          if(!layersReady.current)throw Error('Map not ready');
+          motionTraceRef.current={startWallMs:performance.now(),events:[]};
+          return true;
+        },
+        stopMotionTrace(){
+          const trace=motionTraceRef.current;motionTraceRef.current=null;
+          if(!trace)return null;
+          return {...trace,endWallMs:performance.now(),truncated:trace.events.length>=12000};
+        },
+        // A planned timestamp is not a rendered frame. Explicitly wait for
+        // the next MapLibre render callback after seeking before capturing.
+        renderMotionFrame(ms){
+          const map=mapRef.current;
+          if(!map||!layersReady.current)return Promise.reject(Error('Map not ready'));
+          return new Promise((resolve,reject)=>{
+            let timer;
+            const cleanup=()=>{clearTimeout(timer);map.off('render',onRender);};
+            const onRender=()=>{
+              cleanup();
+              const pose=localEarthCameraPose(playlist.sample(elapsedRef.current),presetRef.current);
+              resolve({elapsedMs:elapsedRef.current,pose,rendererPose:{
+                center:map.getCenter().toArray(),zoom:map.getZoom(),pitch:map.getPitch(),bearing:map.getBearing()
+              },tilesLoaded:map.areTilesLoaded()});
+            };
+            map.on('render',onRender);
+            timer=window.setTimeout(()=>{cleanup();reject(Error('Map render timeout'));},10000);
+            try{api.seekMs(ms);map.triggerRepaint();}catch(e){cleanup();reject(e);}
+          });
+        }
+      }:{}),
       projectAircraftAtMs(ms){
         const actor=playlist.planeAt(ms),map=mapRef.current;
         if(!actor||!map||!layersReady.current)return null;

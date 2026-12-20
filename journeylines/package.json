@@ -5,7 +5,9 @@
   "type": "module",
   "scripts": {
     "dev": "node scripts/build-cinematic-surface-routes.mjs && node scripts/build-cinematic-local-earth.mjs && vite",
-    "test:cinematic": "node --test scripts/test-cinematic-scene.mjs scripts/test-cinematic-imagery.mjs scripts/test-cinematic-history.mjs scripts/test-cinematic-exhibition.mjs scripts/test-cinematic-localearth.mjs",
+    "benchmark:motion": "node scripts/benchmark-cinematic-motion.mjs",
+    "test:motion": "node --test scripts/motion-benchmark/test_metrics.mjs",
+    "test:cinematic": "node --test scripts/test-cinematic-scene.mjs scripts/test-cinematic-imagery.mjs scripts/test-cinematic-history.mjs scripts/test-cinematic-exhibition.mjs scripts/test-cinematic-localearth.mjs scripts/motion-benchmark/test_metrics.mjs",
     "build": "node scripts/build-v9-viewer-data.mjs --out public/data/v9-viewer && node scripts/build-cinematic-surface-routes.mjs && node scripts/build-cinematic-local-earth.mjs && vite build",
     "preview": "vite preview",
     "generate:routes": "node scripts/generate-mapbox-routes.mjs",
