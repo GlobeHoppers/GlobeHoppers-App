@@ -1,0 +1,75 @@
+name: Cinematic WP5.1 motion benchmark (No Deploy)
+
+on:
+  push:
+    branches: ['benchmark/wp5.1-motion']
+  pull_request:
+    paths:
+      - 'journeylines/scripts/motion-benchmark/**'
+      - 'journeylines/scripts/benchmark-cinematic-motion.mjs'
+      - 'journeylines/scripts/capture-cinematic-motion.mjs'
+      - 'journeylines/src/cinematic/**'
+      - 'journeylines/QA/motion-benchmark/**'
+      - '.github/workflows/cinematic-motion-benchmark.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    defaults:
+      run:
+        working-directory: journeylines
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: journeylines/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install analysis and browser tooling
+        run: |
+          python -m pip install numpy==2.2.6
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          npm ci --no-audit --no-fund
+          npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.56.1
+          npx playwright install chromium --with-deps
+      - name: Motion unit tests and existing cinematic regression suite
+        run: |
+          npm run test:motion
+          npm run test:cinematic
+          python scripts/motion-benchmark/test_video.py
+          node --test scripts/motion-benchmark/test_capture.mjs
+          npm run benchmark:motion -- --out "$RUNNER_TEMP/motion/plan" --baseline QA/motion-benchmark/camera-plan-baseline.json
+      - name: Capture actual GlobeHoppers renderer and analyze footage
+        run: |
+          node scripts/build-cinematic-surface-routes.mjs
+          node scripts/build-cinematic-local-earth.mjs
+          npx vite --host 127.0.0.1 > "$RUNNER_TEMP/motion-vite.log" 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          for n in $(seq 1 120); do
+            if curl -fsS http://127.0.0.1:5173/cinematic/ >/dev/null; then break; fi
+            sleep .5
+          done
+          curl -fsS http://127.0.0.1:5173/cinematic/ >/dev/null
+          # A short offline-tiles clip makes the CI test repeatable. It is not a
+          # matched Mult.dev comparison and software GPU timings are diagnostic.
+          node scripts/capture-cinematic-motion.mjs --out "$RUNNER_TEMP/motion/browser" --preset local --start 4 --seconds 1 --fps 30 --size 720 --live-seconds 3
+          python scripts/motion-benchmark/analyze_video.py --video "$RUNNER_TEMP/motion/browser/globehoppers-motion.mp4" --out "$RUNNER_TEMP/motion/video" --cut-threshold 5
+      - name: Upload motion reports and GlobeHoppers capture
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: globehoppers-wp51-motion
+          path: |
+            ${{ runner.temp }}/motion
+            ${{ runner.temp }}/motion-vite.log
+          if-no-files-found: ignore

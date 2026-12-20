@@ -14,3 +14,7 @@ public/data/v9-playback/
 
 # WP4: generated read-only routes, rebuilt from canonical Studio data for every build
 public/data/v9-viewer/
+
+# WP5.1 local captures, raw measurements and Python caches.
+benchmark-output/
+__pycache__/
